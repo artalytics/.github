@@ -1,0 +1,43 @@
+name: "Release: Tag Version"
+
+# Reusable workflow. When DESCRIPTION on main carries a version that has no git tag yet,
+# tag that commit v<version> and publish a GitHub release for it.
+#
+# Called by tag-release.yaml in each R package repository, on a push to main that
+# changes DESCRIPTION. A development version (anything other than three numbers, such
+# as 0.6.0.9000) is not tagged. An existing tag is never moved.
+
+on:
+  workflow_call:
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Tag the version on main if it has no tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f DESCRIPTION ]; then
+            echo "::error::No DESCRIPTION file found"
+            exit 1
+          fi
+          version=$(sed -n 's/^Version:[[:space:]]*//p' DESCRIPTION | tr -d '\r')
+          package=$(sed -n 's/^Package:[[:space:]]*//p' DESCRIPTION | tr -d '\r')
+          if ! echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::notice::${package} ${version} is a development version; not tagged"
+            exit 0
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" > /dev/null 2>&1; then
+            echo "::notice::v${version} is already tagged"
+            exit 0
+          fi
+          gh release create "v${version}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "${package} ${version}" \
+            --notes "Version ${version}, tagged automatically from main at ${GITHUB_SHA:0:7}. Changes are listed in NEWS.md."
+          echo "::notice::tagged ${package} v${version}"
